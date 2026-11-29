@@ -17,10 +17,12 @@ log "Package manager: $PKG_MANAGER"
 
 case "$PKG_MANAGER" in
     apk)
-        apk del luci-app-argon-config luci-theme-argon || true
+        if apk info -e luci-app-argon-config >/dev/null 2>&1; then apk del luci-app-argon-config; fi
+        apk del luci-theme-argon
         ;;
     opkg)
-        opkg remove luci-app-argon-config luci-theme-argon || true
+        if opkg list-installed luci-app-argon-config | grep -q "^luci-app-argon-config "; then opkg remove luci-app-argon-config; fi
+        opkg remove luci-theme-argon
         ;;
     *)
         warn "Neither apk nor opkg found; skipping package removal."

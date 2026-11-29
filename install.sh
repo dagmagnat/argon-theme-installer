@@ -15,15 +15,15 @@ DRY_RUN=0
 FORCE_ONLINE=0
 UPDATE_LISTS=1
 
-OPKG_THEME="luci-theme-argon_2.3.2-r20250207_all1.ipk"
-OPKG_CONFIG="luci-app-argon-config_0.9_all.ipk"
-APK_THEME="luci-theme-argon-2.4.3-r20250722.apk"
-APK_CONFIG="luci-app-argon-config-1.0-r20230608.apk"
+OPKG_THEME="luci-theme-argon_3.2.0_all.ipk"
+OPKG_CONFIG="luci-app-argon-config_3.2.0_all.ipk"
+APK_THEME="luci-theme-argon-3.2.0-r1.apk"
+APK_CONFIG="luci-app-argon-config-3.2.0-r1.apk"
 
-SHA_OPKG_THEME="8836e6bb0f94d610c87a9077fbfbd1681f4f0d17b29d6d3af13a58ca4f504a33"
-SHA_OPKG_CONFIG="bd8c055b33cd01d70aea9946c0ed3b69e2ea780181783332afa086b2864affd5"
-SHA_APK_THEME="def42025429048aef138145717f449d15076843e49d24aa942c840ea29f1f533"
-SHA_APK_CONFIG="f868ba28ea32338bae13ef80ffd022114eeac56b67a01d6068cd8dfba3cff8ac"
+SHA_OPKG_THEME="82f58fb90815ae94cb1131fb4066f923a5dbfdefb538a5f0d035dbc66bc3e992"
+SHA_OPKG_CONFIG="ba9cb63ee3875ef8db96697232f71998941499e5111984002efdab51bc69617d"
+SHA_APK_THEME="1cb04a7f3a6dcf292fe76d3771c911d01013fa4da23ddb550314feb927a86c2e"
+SHA_APK_CONFIG="ba71654903fb7a7536dbc0a78ffdda87103e3ab13e4df76484602fd9fbc9dd3d"
 
 log() { printf '%s\n' "[argon] $*"; }
 warn() { printf '%s\n' "[argon][warn] $*" >&2; }
@@ -37,7 +37,7 @@ Usage:
   sh install.sh [options]
 
 Options:
-  --theme-only       install only luci-theme-argon, skip luci-app-argon-config
+  --theme-only       compatibility option; config is integrated, old plugin still migrates
   --force-online     allow extra online dependency recovery if local install fails
   --skip-update      skip package indexes and automatic OpenWrt 25 CA installation
   --dry-run          print detected system and selected packages without installing
@@ -249,65 +249,59 @@ activate_argon() {
     /etc/init.d/uhttpd restart 2>/dev/null || true
 }
 
+config_installed() {
+    if [ "$PKG_MANAGER" = opkg ]; then
+        opkg list-installed luci-app-argon-config 2>/dev/null | grep -q '^luci-app-argon-config '
+    else
+        apk info -e luci-app-argon-config >/dev/null 2>&1
+    fi
+}
+
 install_with_opkg() {
     theme="$TMP_DIR/$OPKG_THEME"
     config="$TMP_DIR/$OPKG_CONFIG"
-    local pkgs
-
     mkdir -p "$TMP_DIR"
     local_or_download "packages/opkg/$OPKG_THEME" "$theme" "$SHA_OPKG_THEME"
-    if [ "$INSTALL_CONFIG" = "1" ]; then
+    if config_installed; then
         local_or_download "packages/opkg/$OPKG_CONFIG" "$config" "$SHA_OPKG_CONFIG"
-        pkgs="$theme $config"
+        if [ "$DRY_RUN" = 1 ]; then
+            log "DRY-RUN: opkg install $config (migration first)"
+        else
+            opkg install "$config" || fail "Argon config migration failed; theme not installed."
+        fi
+    fi
+    if [ "$DRY_RUN" = 1 ]; then log "DRY-RUN: opkg install $theme"; return 0; fi
+    if opkg install "$theme"; then return 0; fi
+    if [ "$FORCE_ONLINE" = 1 ]; then
+        opkg update
+        opkg install curl jsonfilter luci-lua-runtime luci-compat
+        opkg install "$theme"
     else
-        pkgs="$theme"
-    fi
-
-    if [ "$DRY_RUN" = "1" ]; then
-        log "DRY-RUN: opkg install $pkgs"
-        return 0
-    fi
-
-    log "Installing Argon with opkg"
-    if opkg install $pkgs; then
-        return 0
-    fi
-
-    if [ "$FORCE_ONLINE" = "1" ]; then
-        warn "Local opkg install failed. Trying official repositories for missing dependencies."
-        opkg update || true
-        opkg install curl jsonfilter luci-lua-runtime luci-compat || true
-        opkg install $pkgs
-    else
-        fail "opkg install failed. Run again with --force-online if dependencies are missing."
+        fail "opkg install failed. Check dependencies; --force-online can retry native feeds."
     fi
 }
 
-apk_add_local() {
-    # Use configured APK repositories for dependencies, but do not change repository files.
-    apk add --allow-untrusted "$@"
-}
+apk_add_local() { apk add --allow-untrusted "$@"; }
 
 install_with_apk() {
+    case "$(apk --version)" in
+        *apk-tools\ 3.*) ;;
+        *) fail "Argon 3 APK packages require native apk-tools 3.x. Do not replace the firmware package manager." ;;
+    esac
     theme="$TMP_DIR/$APK_THEME"
     config="$TMP_DIR/$APK_CONFIG"
-
     mkdir -p "$TMP_DIR"
     local_or_download "packages/apk/$APK_THEME" "$theme" "$SHA_APK_THEME"
-    if [ "$INSTALL_CONFIG" = "1" ]; then
+    if config_installed; then
         local_or_download "packages/apk/$APK_CONFIG" "$config" "$SHA_APK_CONFIG"
-        set -- "$theme" "$config"
-    else
-        set -- "$theme"
+        if [ "$DRY_RUN" = 1 ]; then
+            log "DRY-RUN: apk add --allow-untrusted $config (migration first)"
+        else
+            apk_add_local "$config" || fail "Argon config migration failed; theme not installed."
+        fi
     fi
-
-    if [ "$DRY_RUN" = "1" ]; then
-        log "DRY-RUN: apk add --allow-untrusted $*"
-        return 0
-    fi
-
-    log "Installing Argon with apk"
-    apk_add_local "$@"
+    if [ "$DRY_RUN" = 1 ]; then log "DRY-RUN: apk add --allow-untrusted $theme"; return 0; fi
+    apk_add_local "$theme"
 }
 
 read_openwrt_info
@@ -318,6 +312,10 @@ log "Target: ${DISTRIB_TARGET}; arch: ${DISTRIB_ARCH}"
 log "Package manager: ${PKG_MANAGER}"
 log "Base URL: ${BASE_URL}"
 
+# Reject incompatible APK formats before indexes, CA installation or theme changes.
+if [ "$PKG_MANAGER" = apk ]; then
+    case "$(apk --version)" in *apk-tools\ 3.*) ;; *) fail "Native apk-tools 3.x required for bundled Argon packages." ;; esac
+fi
 check_openwrt25_clock
 
 case "$PKG_MANAGER" in

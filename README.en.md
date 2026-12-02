@@ -22,13 +22,14 @@ sh /tmp/argon-install.sh --dry-run
 
 For Ucode LuCI, the installer selects **Argon 3.2.0**, the latest official release as of 3 December 2026. Settings are integrated; the old standalone plugin is unnecessary. If installed, the matching migration package goes first. `--theme-only` does not bypass that migration. Back up LuCI settings before upgrading.
 
-For older **Lua LuCI without Ucode**, including the reported X-WRT 26.10 build, the installer selects the official **Argon 2.3.2** package with Lua templates. Some forks embed LuCI in firmware without registering it in OPKG. The installer checks the Lua LuCI files and `jsonfilter` before using `--force-depends` for this one package. If `curl` is absent, online wallpapers may not work. It does not add other firmware feeds. Argon 2.3.2 does not have the **Classic sidebar / Centered card** switch from 3.x.
+Some forks embed LuCI and its dependencies in firmware without registering them in OPKG. For the reported X-WRT 26.10 build, the installer checks the Ucode Bootstrap template, `math.so` and required programs, then installs **Argon 3.2.0** with `--force-depends` to bypass missing dependency records only. It adds no other feeds. If Ucode is absent but older **Lua LuCI** is present, the installer selects the official **Argon 2.3.2** package with Lua templates. Without `curl`, its online wallpapers may not work; it also lacks the **Classic sidebar / Centered card** switch.
 
 ## Compatibility
 
 | System | Package |
 |---|---|
 | OpenWrt / fork with OPKG and compatible LuCI | IPK |
+| Ucode LuCI embedded in firmware but absent from OPKG records | Argon 3.2.0 after runtime checks |
 | Lua LuCI without Ucode | Argon 2.3.2 with Lua templates |
 | OpenWrt / fork with native apk-tools 3.x | APK v3 |
 | apk-tools 2.x | Cannot read bundled APK; installation stops |

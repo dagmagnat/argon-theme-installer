@@ -311,6 +311,26 @@ legacy_lua_luci() {
     ! have ucode
 }
 
+embedded_ucode_luci() {
+    # Some firmware images contain LuCI and all required tools in ROM, while
+    # their OPKG database records only packages installed after flashing.
+    [ -f /usr/share/ucode/luci/template/themes/bootstrap/header.ut ] &&
+    [ -f /usr/lib/ucode/math.so ] &&
+    have ucode && have jsonfilter && have wget && have flock && have timeout &&
+    ! opkg_package_known luci-base
+}
+
+migrate_opkg_config() {
+    config_installed || return 0
+    config="$TMP_DIR/$OPKG_CONFIG"
+    local_or_download "packages/opkg/$OPKG_CONFIG" "$config" "$SHA_OPKG_CONFIG"
+    if [ "$DRY_RUN" = 1 ]; then
+        log "DRY-RUN: opkg install $config (migration first)"
+    else
+        opkg_install "$config" || fail "Argon config migration failed; theme not installed."
+    fi
+}
+
 install_lua_theme() {
     have jsonfilter || fail "Lua LuCI detected, but jsonfilter is missing; the legacy Argon theme needs it."
     opkg_package_known libc || fail "Lua LuCI detected, but libc is not registered in OPKG."
@@ -332,13 +352,23 @@ install_lua_theme() {
 install_with_opkg() {
     if legacy_lua_luci; then install_lua_theme; return 0; fi
     theme="$TMP_DIR/$OPKG_THEME"
-    config="$TMP_DIR/$OPKG_CONFIG"
     mkdir -p "$TMP_DIR"
     local_or_download "packages/opkg/$OPKG_THEME" "$theme" "$SHA_OPKG_THEME"
     check_opkg_architecture
     missing="$(missing_opkg_dependencies)"
     if [ -n "$missing" ]; then
         warn "Bundled Argon 3.2.0 dependencies unavailable from installed packages or configured feeds: $missing"
+        if embedded_ucode_luci; then
+            warn "Ucode LuCI and required runtime tools are present in firmware but absent from OPKG records."
+            migrate_opkg_config
+            if [ "$DRY_RUN" = 1 ]; then
+                log "DRY-RUN: opkg --force-depends install $theme (verified embedded runtime)"
+                return 0
+            fi
+            opkg --force-depends install "$theme" || { opkg_failure_help; fail "Embedded-Ucode Argon installation failed."; }
+            log "Installed Argon 3.2.0 on embedded Ucode LuCI."
+            return 0
+        fi
         if opkg_package_known luci-theme-argon; then
             log "Trying the Argon package from this firmware's own feed."
             if [ "$DRY_RUN" = 1 ]; then log "DRY-RUN: opkg install luci-theme-argon"; return 0; fi
@@ -349,14 +379,7 @@ install_with_opkg() {
         opkg_failure_help
         fail "The firmware feeds cannot supply this release's dependencies or a compatible Argon package."
     fi
-    if config_installed; then
-        local_or_download "packages/opkg/$OPKG_CONFIG" "$config" "$SHA_OPKG_CONFIG"
-        if [ "$DRY_RUN" = 1 ]; then
-            log "DRY-RUN: opkg install $config (migration first)"
-        else
-            opkg_install "$config" || fail "Argon config migration failed; theme not installed."
-        fi
-    fi
+    migrate_opkg_config
     if [ "$DRY_RUN" = 1 ]; then log "DRY-RUN: opkg install $theme"; return 0; fi
     if opkg_install "$theme"; then return 0; fi
     if [ "$FORCE_ONLINE" = 1 ]; then

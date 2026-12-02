@@ -45,6 +45,7 @@ TMP_DIR='{tmp_sh}/stage'
 PKG_MANAGER={manager}
 local_or_download() {{ :; }}
 legacy_lua_luci() {{ return 1; }}
+embedded_ucode_luci() {{ return 1; }}
 opkg() {{
  if [ "$1" = print-architecture ]; then echo 'arch all 1'; return 0; fi
  if [ "$1" = list-installed ]; then
@@ -110,6 +111,7 @@ TMP_DIR='{Path(tmp).as_posix()}/stage'
 PKG_MANAGER=opkg
 local_or_download() {{ :; }}
 legacy_lua_luci() {{ return 1; }}
+embedded_ucode_luci() {{ return 1; }}
 opkg() {{
  case "$1" in
   print-architecture) echo 'arch all 1' ;;
@@ -123,3 +125,27 @@ install_with_opkg
             result=run_shell(tmp,tail)
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertEqual(trace.read_text().strip(),'install luci-theme-argon')
+
+    @unittest.skipUnless(SH,'POSIX shell required')
+    def test_embedded_ucode_luci_uses_verified_theme(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            trace=Path(tmp)/'trace'
+            tail=f"""
+TMP_DIR='{Path(tmp).as_posix()}/stage'
+PKG_MANAGER=opkg
+local_or_download() {{ :; }}
+legacy_lua_luci() {{ return 1; }}
+embedded_ucode_luci() {{ return 0; }}
+opkg() {{
+ case "$1" in
+  print-architecture) echo 'arch all 1' ;;
+  list-installed) [ "$2" = libc ] && echo 'libc - 1' ;;
+  --force-depends) echo "$*" >> '{trace.as_posix()}' ;;
+ esac
+}}
+install_with_opkg
+"""
+            result=run_shell(tmp,tail)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertIn('--force-depends install',trace.read_text())
+            self.assertIn('3.2.0',trace.read_text())

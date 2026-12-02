@@ -1,6 +1,6 @@
 #!/bin/sh
 # OpenWrt Argon universal installer
-# Supports OPKG based OpenWrt/ImmortalWrt/X-Wrt and APK based OpenWrt snapshots/25.x+.
+# Uses the firmware's native OPKG or APK v3 package manager.
 
 set -eu
 
@@ -14,16 +14,22 @@ INSTALL_CONFIG=1
 DRY_RUN=0
 FORCE_ONLINE=0
 UPDATE_LISTS=1
+OPKG_ADD_ALL=0
 
 OPKG_THEME="luci-theme-argon_3.2.0_all.ipk"
 OPKG_CONFIG="luci-app-argon-config_3.2.0_all.ipk"
+OPKG_LUA_THEME="luci-theme-argon_2.3.2-r20250207_all.ipk"
 APK_THEME="luci-theme-argon-3.2.0-r1.apk"
 APK_CONFIG="luci-app-argon-config-3.2.0-r1.apk"
 
 SHA_OPKG_THEME="82f58fb90815ae94cb1131fb4066f923a5dbfdefb538a5f0d035dbc66bc3e992"
 SHA_OPKG_CONFIG="ba9cb63ee3875ef8db96697232f71998941499e5111984002efdab51bc69617d"
+SHA_OPKG_LUA_THEME="8836e6bb0f94d610c87a9077fbfbd1681f4f0d17b29d6d3af13a58ca4f504a33"
 SHA_APK_THEME="1cb04a7f3a6dcf292fe76d3771c911d01013fa4da23ddb550314feb927a86c2e"
 SHA_APK_CONFIG="ba71654903fb7a7536dbc0a78ffdda87103e3ab13e4df76484602fd9fbc9dd3d"
+
+# Read from the control file of the bundled 3.2.0 IPK. Keep in sync on upgrades.
+OPKG_THEME_DEPS="libc luci-base wget-ssl ca-bundle jsonfilter ucode-mod-math flock coreutils coreutils-timeout"
 
 log() { printf '%s\n' "[argon] $*"; }
 warn() { printf '%s\n' "[argon][warn] $*" >&2; }
@@ -38,7 +44,7 @@ Usage:
 
 Options:
   --theme-only       compatibility option; config is integrated, old plugin still migrates
-  --force-online     allow extra online dependency recovery if local install fails
+  --force-online     retry opkg update and the package install once on failure
   --skip-update      skip package indexes and automatic OpenWrt 25 CA installation
   --dry-run          print detected system and selected packages without installing
   --base-url URL     override package download base URL
@@ -84,10 +90,11 @@ read_openwrt_info() {
 }
 
 detect_pkg_manager() {
-    if command -v apk >/dev/null 2>&1; then
-        echo "apk"
-    elif command -v opkg >/dev/null 2>&1; then
+    # Some OPKG firmware also ships an unrelated APK binary; OPKG remains native.
+    if command -v opkg >/dev/null 2>&1; then
         echo "opkg"
+    elif command -v apk >/dev/null 2>&1; then
+        echo "apk"
     else
         echo "unknown"
     fi
@@ -257,27 +264,106 @@ config_installed() {
     fi
 }
 
+opkg_install() {
+    if [ "$OPKG_ADD_ALL" = 1 ]; then
+        opkg --add-arch all:1 install "$@"
+    else
+        opkg install "$@"
+    fi
+}
+
+opkg_package_known() {
+    # Match the complete package name; a substring match can hide missing feeds.
+    opkg list-installed "$1" 2>/dev/null | awk -F ' - ' -v name="$1" '$1 == name { found=1 } END { exit !found }' && return 0
+    opkg list "$1" 2>/dev/null | awk -F ' - ' -v name="$1" '$1 == name { found=1 } END { exit !found }'
+}
+
+check_opkg_architecture() {
+    archs="$(opkg print-architecture 2>/dev/null || true)"
+    [ -n "$archs" ] || { warn "opkg did not report package architectures"; return 0; }
+    log "OPKG architectures: $(printf '%s' "$archs" | tr '\n' ' ')"
+    if ! printf '%s\n' "$archs" | awk '$1 == "arch" && $2 == "all" { found=1 } END { exit !found }'; then
+        warn "OPKG does not list the architecture-independent 'all' format. Using it for this install only."
+        OPKG_ADD_ALL=1
+    fi
+}
+
+missing_opkg_dependencies() {
+    missing=""
+    for dep in $OPKG_THEME_DEPS; do
+        if ! opkg_package_known "$dep"; then missing="$missing $dep"; fi
+    done
+    printf '%s\n' "${missing# }"
+}
+
+opkg_failure_help() {
+    warn "Run: opkg print-architecture; opkg list-installed luci-base; opkg list luci-base"
+    warn "Check the firmware feeds in /etc/opkg/distfeeds.conf and /etc/opkg/customfeeds.conf."
+    warn "Use feeds built for this exact firmware and CPU architecture; mixing OpenWrt feeds with X-WRT can break packages."
+}
+
+legacy_lua_luci() {
+    # Argon 3 ships Ucode templates only. The last official Lua-template
+    # release is 2.3.2; its header.htm is required by these older builds.
+    [ -f /usr/lib/lua/luci/template.lua ] &&
+    [ -d /usr/lib/lua/luci/view/themes ] &&
+    ! have ucode
+}
+
+install_lua_theme() {
+    have jsonfilter || fail "Lua LuCI detected, but jsonfilter is missing; the legacy Argon theme needs it."
+    opkg_package_known libc || fail "Lua LuCI detected, but libc is not registered in OPKG."
+    have curl || warn "curl is unavailable; Argon 2.3.2 online wallpapers may not work."
+    warn "This LuCI uses Lua templates and has no ucode. Argon 3.2.0 is incompatible; selecting Argon 2.3.2."
+    theme="$TMP_DIR/$OPKG_LUA_THEME"
+    mkdir -p "$TMP_DIR"
+    local_or_download "packages/opkg/$OPKG_LUA_THEME" "$theme" "$SHA_OPKG_LUA_THEME"
+    if [ "$DRY_RUN" = 1 ]; then
+        log "DRY-RUN: opkg --force-depends install $theme (LuCI runtime is built into firmware)"
+        return 0
+    fi
+    # Some forks include LuCI in the firmware image without registering
+    # luci-lua-runtime with OPKG. Verify files above before bypassing metadata.
+    opkg --force-depends install "$theme" || { opkg_failure_help; fail "Lua-compatible Argon installation failed."; }
+    log "Installed Argon 2.3.2 for Lua LuCI. Argon 3 login layout modes need Ucode LuCI."
+}
+
 install_with_opkg() {
+    if legacy_lua_luci; then install_lua_theme; return 0; fi
     theme="$TMP_DIR/$OPKG_THEME"
     config="$TMP_DIR/$OPKG_CONFIG"
     mkdir -p "$TMP_DIR"
     local_or_download "packages/opkg/$OPKG_THEME" "$theme" "$SHA_OPKG_THEME"
+    check_opkg_architecture
+    missing="$(missing_opkg_dependencies)"
+    if [ -n "$missing" ]; then
+        warn "Bundled Argon 3.2.0 dependencies unavailable from installed packages or configured feeds: $missing"
+        if opkg_package_known luci-theme-argon; then
+            log "Trying the Argon package from this firmware's own feed."
+            if [ "$DRY_RUN" = 1 ]; then log "DRY-RUN: opkg install luci-theme-argon"; return 0; fi
+            opkg_install luci-theme-argon || { opkg_failure_help; fail "Native-feed Argon installation failed."; }
+            log "Installed the firmware-feed version; check 'opkg list-installed luci-theme-argon' for its version."
+            return 0
+        fi
+        opkg_failure_help
+        fail "The firmware feeds cannot supply this release's dependencies or a compatible Argon package."
+    fi
     if config_installed; then
         local_or_download "packages/opkg/$OPKG_CONFIG" "$config" "$SHA_OPKG_CONFIG"
         if [ "$DRY_RUN" = 1 ]; then
             log "DRY-RUN: opkg install $config (migration first)"
         else
-            opkg install "$config" || fail "Argon config migration failed; theme not installed."
+            opkg_install "$config" || fail "Argon config migration failed; theme not installed."
         fi
     fi
     if [ "$DRY_RUN" = 1 ]; then log "DRY-RUN: opkg install $theme"; return 0; fi
-    if opkg install "$theme"; then return 0; fi
+    if opkg_install "$theme"; then return 0; fi
     if [ "$FORCE_ONLINE" = 1 ]; then
-        opkg update
-        opkg install curl jsonfilter luci-lua-runtime luci-compat
-        opkg install "$theme"
+        opkg update || { opkg_failure_help; fail "opkg update failed on retry."; }
+        opkg_install "$theme" || { opkg_failure_help; fail "opkg install failed after retry."; }
     else
-        fail "opkg install failed. Check dependencies; --force-online can retry native feeds."
+        opkg_failure_help
+        fail "opkg install failed. --force-online can retry the native feeds."
     fi
 }
 

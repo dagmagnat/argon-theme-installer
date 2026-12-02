@@ -20,18 +20,21 @@ Preview without installing:
 sh /tmp/argon-install.sh --dry-run
 ```
 
-The theme is pinned to **3.2.0**. Settings are integrated; the old standalone plugin is not needed. If installed, the script installs the matching migration package first, then the theme. Migration failure stops theme installation. `--theme-only` remains compatible but does not bypass required legacy-plugin migration. Back up LuCI settings before upgrading.
+For Ucode LuCI, the installer selects **Argon 3.2.0**, the latest official release as of 3 December 2026. Settings are integrated; the old standalone plugin is unnecessary. If installed, the matching migration package goes first. `--theme-only` does not bypass that migration. Back up LuCI settings before upgrading.
+
+For older **Lua LuCI without Ucode**, including the reported X-WRT 26.10 build, the installer selects the official **Argon 2.3.2** package with Lua templates. Some forks embed LuCI in firmware without registering it in OPKG. The installer checks the Lua LuCI files and `jsonfilter` before using `--force-depends` for this one package. If `curl` is absent, online wallpapers may not work. It does not add other firmware feeds. Argon 2.3.2 does not have the **Classic sidebar / Centered card** switch from 3.x.
 
 ## Compatibility
 
 | System | Package |
 |---|---|
 | OpenWrt / fork with OPKG and compatible LuCI | IPK |
+| Lua LuCI without Ucode | Argon 2.3.2 with Lua templates |
 | OpenWrt / fork with native apk-tools 3.x | APK v3 |
 | apk-tools 2.x | Cannot read bundled APK; installation stops |
 | Firmware without LuCI / incompatible dependencies | Not guaranteed |
 
-No feed replacement, package-manager replacement, firmware upgrade or blanket package upgrade. Not tested on every router model.
+No feed replacement, package-manager replacement, firmware upgrade or blanket package upgrade. Not tested on every router model. The two login layouts shown in Argon 3.x screenshots are available under **System → Argon Config → Login layout** on firmware with Ucode LuCI.
 
 ## HTTPS troubleshooting
 

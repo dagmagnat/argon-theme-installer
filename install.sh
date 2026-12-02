@@ -15,6 +15,7 @@ DRY_RUN=0
 FORCE_ONLINE=0
 UPDATE_LISTS=1
 OPKG_ADD_ALL=0
+LUA_LUCI_ROOT="${LUA_LUCI_ROOT:-/usr/lib/lua/luci}"
 
 OPKG_THEME="luci-theme-argon_3.2.0_all.ipk"
 OPKG_CONFIG="luci-app-argon-config_3.2.0_all.ipk"
@@ -305,8 +306,8 @@ opkg_failure_help() {
 legacy_lua_luci() {
     # Argon 3 ships Ucode templates only. The last official Lua-template
     # release is 2.3.2; its header.htm is required by these older builds.
-    [ -f /usr/lib/lua/luci/template.lua ] &&
-    [ -d /usr/lib/lua/luci/view/themes ] &&
+    [ -f "$LUA_LUCI_ROOT/template.lua" ] &&
+    [ -d "$LUA_LUCI_ROOT/view" ] &&
     ! have ucode
 }
 

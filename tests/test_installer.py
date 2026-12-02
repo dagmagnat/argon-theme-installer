@@ -18,6 +18,20 @@ class InstallerTests(unittest.TestCase):
         for line in (ROOT/'checksums.sha256').read_text().splitlines():
             digest,name=line.split()
             self.assertEqual(hashlib.sha256((ROOT/name).read_bytes()).hexdigest(),digest)
+
+    @unittest.skipUnless(SH,'POSIX shell required')
+    def test_detects_lua_luci_without_theme_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            luci=Path(tmp)/'luci'
+            (luci/'view').mkdir(parents=True)
+            (luci/'template.lua').write_text('')
+            tail=f"""
+LUA_LUCI_ROOT='{luci.as_posix()}'
+have() {{ [ "$1" != ucode ]; }}
+legacy_lua_luci
+"""
+            result=run_shell(tmp,tail)
+            self.assertEqual(result.returncode,0,result.stderr)
     @unittest.skipUnless(SH,'POSIX shell required')
     def test_migration_and_apk_version(self):
         for manager,installed,fail,version in [('opkg',1,0,3),('apk',1,0,3),('opkg',0,0,3),('apk',0,0,3),('opkg',1,1,3),('apk',1,1,3),('apk',1,0,2)]:
